@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PDF RAG</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --bg: #f7f8fa;
+            --panel: #ffffff;
+            --ink: #17202a;
+            --muted: #627084;
+            --line: #d9e0e8;
+            --accent: #0f766e;
+            --accent-strong: #0b5f59;
+            --danger: #b42318;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--bg);
+            color: var(--ink);
+            font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            letter-spacing: 0;
+        }
+
+        main {
+            width: min(1120px, calc(100% - 32px));
+            margin: 0 auto;
+            padding: 32px 0;
+        }
+
+        header {
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 24px;
+            margin-bottom: 24px;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 32px;
+            line-height: 1.1;
+            font-weight: 750;
+        }
+
+        .status {
+            min-height: 24px;
+            color: var(--muted);
+            font-size: 14px;
+            text-align: right;
+        }
+
+        .status.error {
+            color: var(--danger);
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 340px minmax(0, 1fr);
+            gap: 18px;
+            align-items: start;
+        }
+
+        section {
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 18px;
+        }
+
+        h2 {
+            margin: 0 0 14px;
+            font-size: 16px;
+            line-height: 1.25;
+        }
+
+        label {
+            display: block;
+            color: var(--muted);
+            font-size: 13px;
+            font-weight: 650;
+            margin-bottom: 8px;
+        }
+
+        input[type="file"],
+        textarea {
+            width: 100%;
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            background: #fff;
+            color: var(--ink);
+            font: inherit;
+        }
+
+        input[type="file"] {
+            padding: 10px;
+        }
+
+        textarea {
+            min-height: 128px;
+            resize: vertical;
+            padding: 12px;
+            line-height: 1.45;
+        }
+
+        button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            min-height: 40px;
+            border: 0;
+            border-radius: 6px;
+            padding: 0 14px;
+            background: var(--accent);
+            color: white;
+            font: inherit;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: var(--accent-strong);
+        }
+
+        button:disabled {
+            cursor: wait;
+            opacity: .65;
+        }
+
+        .form-stack {
+            display: grid;
+            gap: 14px;
+        }
+
+        .meta {
+            min-height: 44px;
+            color: var(--muted);
+            font-size: 14px;
+            line-height: 1.45;
+        }
+
+        .answer {
+            min-height: 260px;
+            white-space: pre-wrap;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 16px;
+            background: #fbfcfd;
+            line-height: 1.55;
+        }
+
+        .placeholder {
+            color: var(--muted);
+        }
+
+        @media (max-width: 760px) {
+            main {
+                width: min(100% - 24px, 1120px);
+                padding: 20px 0;
+            }
+
+            header,
+            .layout {
+                display: grid;
+                grid-template-columns: 1fr;
+            }
+
+            .status {
+                text-align: left;
+            }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>PDF RAG</h1>
+        <div id="status" class="status"></div>
+    </header>
+
+    <div class="layout">
+        <section>
+            <h2>Upload</h2>
+            <form id="uploadForm" class="form-stack">
+                <div>
+                    <label for="pdfFile">PDF document</label>
+                    <input id="pdfFile" name="file" type="file" accept="application/pdf,.pdf" required>
+                </div>
+                <button id="uploadButton" type="submit">Upload PDF</button>
+                <div id="uploadMeta" class="meta">Uploaded PDFs are stored as chunks in Chroma.</div>
+            </form>
+        </section>
+
+        <section>
+            <h2>Ask</h2>
+            <form id="questionForm" class="form-stack">
+                <div>
+                    <label for="question">Question</label>
+                    <textarea id="question" required placeholder="What does the document say about..."></textarea>
+                </div>
+                <button id="askButton" type="submit">Ask Question</button>
+            </form>
+            <div id="answer" class="answer placeholder">Upload a PDF, then ask a question about it.</div>
+        </section>
+    </div>
+</main>
+
+<script>
+    const statusEl = document.querySelector("#status");
+    const uploadForm = document.querySelector("#uploadForm");
+    const uploadButton = document.querySelector("#uploadButton");
+    const uploadMeta = document.querySelector("#uploadMeta");
+    const questionForm = document.querySelector("#questionForm");
+    const askButton = document.querySelector("#askButton");
+    const questionEl = document.querySelector("#question");
+    const answerEl = document.querySelector("#answer");
+
+    function setStatus(message, isError = false) {
+        statusEl.textContent = message;
+        statusEl.classList.toggle("error", isError);
+    }
+
+    async function readError(response) {
+        const text = await response.text();
+        return text || `${response.status} ${response.statusText}`;
+    }
+
+    uploadForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        setStatus("Uploading...");
+        uploadButton.disabled = true;
+
+        try {
+            const formData = new FormData(uploadForm);
+            const response = await fetch("/documents/upload", {
+                method: "POST",
+                body: formData
+            });
+
+            if (!response.ok) {
+                throw new Error(await readError(response));
+            }
+
+            const result = await response.json();
+            uploadMeta.textContent = `${result.filename} stored as ${result.chunks} chunks from ${result.pages} page document entries.`;
+            setStatus("Ready");
+        } catch (error) {
+            setStatus(error.message, true);
+        } finally {
+            uploadButton.disabled = false;
+        }
+    });
+
+    questionForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        setStatus("Thinking...");
+        askButton.disabled = true;
+        answerEl.textContent = "";
+        answerEl.classList.remove("placeholder");
+
+        try {
+            const response = await fetch("/documents/ask", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({question: questionEl.value})
+            });
+
+            if (!response.ok) {
+                throw new Error(await readError(response));
+            }
+
+            const result = await response.json();
+            answerEl.textContent = result.answer || "No answer returned.";
+            setStatus("Answered");
+        } catch (error) {
+            answerEl.textContent = "Something went wrong.";
+            setStatus(error.message, true);
+        } finally {
+            askButton.disabled = false;
+        }
+    });
+</script>
+</body>
+</html>
